@@ -1457,6 +1457,7 @@ namespace TimelinePOVSwitchX
 
             if (!isDisablePovKeyframe)
             {
+                DrawMovement(selectedKeyframe);
                 bool headFollowCamera =
                     GetHeadFollowCamera(parts);
 
@@ -1686,7 +1687,9 @@ namespace TimelinePOVSwitchX
                             selectedKeyframe,
                             yaw,
                             pitch,
-                            roll
+                            roll,
+                            false,
+                            false
                         );
 
                         parts =
@@ -1926,7 +1929,7 @@ namespace TimelinePOVSwitchX
                         pitchLimitInput = pitchLimit.ToString("0.###", CultureInfo.InvariantCulture);
                         positionSmoothingInput = Mathf.RoundToInt(positionSmoothing * 100f).ToString();
                         forwardOffsetInput = forwardOffset.ToString("0.###", CultureInfo.InvariantCulture);
-                        nearClipInput = nearClip.ToString("0.####", CultureInfo.InvariantCulture);
+                        nearClipInput = nearClip.ToString("0.0000####", CultureInfo.InvariantCulture);
                         upOffsetInput = upOffset.ToString("0.###", CultureInfo.InvariantCulture);
                     }
 
@@ -2164,7 +2167,7 @@ namespace TimelinePOVSwitchX
                     GUILayout.EndHorizontal();
 
 
-                    // Near Clip Plane: 0.01 - 0.1.
+                    // Custom near clip range matches PerspectiveX's own setting range.
                     GUILayout.BeginHorizontal();
                     GUILayout.Label("Near Clip Plane", GUILayout.Width(145f));
 
@@ -2172,15 +2175,15 @@ namespace TimelinePOVSwitchX
                     nearClip =
                         GUILayout.HorizontalSlider(
                             nearClip,
-                            0.01f,
-                            0.1f,
+                            MinNearClip,
+                            MaxNearClip,
                             GUILayout.Width(105f)
                         );
 
                     if (Mathf.Abs(nearClip - oldNearClip) > 0.000001f)
                     {
                         nearClipInput =
-                            nearClip.ToString("0.####", CultureInfo.InvariantCulture);
+                            nearClip.ToString("0.0000####", CultureInfo.InvariantCulture);
                     }
 
                     nearClipInput =
@@ -2197,8 +2200,8 @@ namespace TimelinePOVSwitchX
                             CultureInfo.InvariantCulture,
                             out typedNearClip
                         ) &&
-                        typedNearClip >= 0.01f &&
-                        typedNearClip <= 0.1f
+                        typedNearClip >= MinNearClip &&
+                        typedNearClip <= MaxNearClip
                     )
                     {
                         nearClip = typedNearClip;
@@ -2596,7 +2599,9 @@ namespace TimelinePOVSwitchX
             Timeline.Keyframe keyframe,
             float yaw,
             float pitch,
-            float roll
+            float roll,
+            bool lockDirection = false,
+            bool lockPosition = false
         )
         {
             string storedValue = keyframe.value as string;
@@ -2617,9 +2622,6 @@ namespace TimelinePOVSwitchX
                     ? captureCamera.transform.position
                     : Vector3.zero;
 
-            // Capture defaults:
-            // Direction = locked
-            // Position  = unlocked
             string newTag =
                 "viewdir:" +
                 FloatText(yaw) + ":" +
@@ -2632,7 +2634,8 @@ namespace TimelinePOVSwitchX
                 FloatText(capturedPosition.x) + ":" +
                 FloatText(capturedPosition.y) + ":" +
                 FloatText(capturedPosition.z) + ":" +
-                "1:0";
+                (lockDirection ? "1" : "0") + ":" +
+                (lockPosition ? "1" : "0");
 
             string[] parts = storedValue.Split('|');
 
@@ -2871,7 +2874,8 @@ namespace TimelinePOVSwitchX
 
 
             // A full custom payload already exists.
-            if (parts.Length >= 11)
+            float existingFov;
+            if (parts.Length >= 11 && ReadNumber(parts[2], out existingFov))
                 return;
 
 
@@ -2929,7 +2933,7 @@ namespace TimelinePOVSwitchX
                 FloatText(pitchLimit) + "|" +
                 FloatText(positionSmoothing) + "|" +
                 FloatText(forwardOffset) + "|" +
-                FloatText(nearClip) + "|" +
+                FloatText(MinNearClip) + "|" +
                 FloatText(upOffset) + "|" +
                 (forcePov ? "force1" : "force0") + "|" +
                 (spawnMirror ? "mirror1" : "mirror0");
@@ -2957,6 +2961,7 @@ namespace TimelinePOVSwitchX
                 keyframe.value += "|" + viewDirectionTag;
 
             keyframe.value += "|" + headFollowTag + "|" + headFollowYawTag + "|" + headFollowPitchTag;
+            PreserveMovementTags(keyframe, parts);
         }
 
 

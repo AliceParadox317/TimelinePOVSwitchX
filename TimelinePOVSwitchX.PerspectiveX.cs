@@ -845,6 +845,211 @@ namespace TimelinePOVSwitchX
 
 
 
+        private static float GetCameraTransitionDuration()
+        {
+            if (
+                pluginInstance != null &&
+                pluginInstance.cameraTransitionDuration != null
+            )
+            {
+                return Mathf.Max(0f, pluginInstance.cameraTransitionDuration.Value);
+            }
+
+            return 0.4f;
+        }
+        private static float povTransitionElapsed = 0f;
+        private static int povTransitionLastStepFrame = -1;
+        private static float povTransitionLastTimelineTime = -1f;
+        private static bool isTransitioningPosition = false;
+        private static bool isTransitioningRotation = false;
+        private static Vector3 transitionStartPosition = Vector3.zero;
+        private static Quaternion transitionStartRotation = Quaternion.identity;
+        private static Quaternion transitionTargetRotation = Quaternion.identity;
+        private static bool hasTransitionTargetRotation = false;
+
+        private static void BeginCameraTransitionFromCurrent(
+            bool smoothPosition,
+            bool smoothRotation,
+            Vector3 cachedStartPos,
+            Quaternion cachedStartRot
+        )
+        {
+            isTransitioningPosition = false;
+            isTransitioningRotation = false;
+            hasTransitionTargetRotation = false;
+            povTransitionElapsed = 0f;
+            povTransitionLastStepFrame = Time.frameCount;
+            povTransitionLastTimelineTime = timelinePlaying
+                ? TimelineCompatibility.GetPlaybackTime()
+                : -1f;
+
+            if (!smoothPosition && !smoothRotation)
+                return;
+
+            if (smoothPosition)
+            {
+                transitionStartPosition = cachedStartPos;
+                isTransitioningPosition = true;
+            }
+
+            if (smoothRotation)
+            {
+                transitionStartRotation = cachedStartRot;
+                isTransitioningRotation = true;
+            }
+        }
+
+        private static void OnCameraPreCullTransitionFallback(
+            Camera cam
+        )
+        {
+            if (cam == null || cam != Camera.main)
+                return;
+
+            if (!isTransitioningPosition && !isTransitioningRotation)
+                return;
+
+            StepCameraTransition(cam);
+        }
+
+        private static void StepCameraTransition(
+            Camera renderingCamera
+        )
+        {
+            if (!isTransitioningPosition && !isTransitioningRotation)
+                return;
+
+            Camera cam = renderingCamera != null ? renderingCamera : Camera.main;
+            if (cam == null)
+                return;
+
+            if (povTransitionLastStepFrame != Time.frameCount)
+            {
+                povTransitionLastStepFrame = Time.frameCount;
+                float dt = 0f;
+
+                if (timelinePlaying)
+                {
+                    float now = TimelineCompatibility.GetPlaybackTime();
+                    if (povTransitionLastTimelineTime >= 0f && now >= povTransitionLastTimelineTime)
+                    {
+                        dt = now - povTransitionLastTimelineTime;
+                    }
+                    povTransitionLastTimelineTime = now;
+                }
+                else
+                {
+                    povTransitionLastTimelineTime = -1f;
+                }
+
+                if (dt <= 0f)
+                {
+                    dt = Time.captureFramerate > 0
+                        ? (1f / Time.captureFramerate)
+                        : Time.deltaTime;
+                }
+
+                if (dt <= 0f)
+                {
+                    dt = Time.unscaledDeltaTime > 0f
+                        ? Time.unscaledDeltaTime
+                        : (1f / 60f);
+                }
+
+                float duration = GetCameraTransitionDuration();
+                povTransitionElapsed = duration <= 0.0001f
+                    ? duration
+                    : povTransitionElapsed + dt;
+            }
+
+            float activeDuration = GetCameraTransitionDuration();
+            float rawT = activeDuration <= 0.0001f
+                ? 1f
+                : Mathf.Clamp01(povTransitionElapsed / activeDuration);
+
+            float t = rawT < 0.5f
+                ? 4f * rawT * rawT * rawT
+                : 1f - Mathf.Pow(-2f * rawT + 2f, 3f) / 2f;
+
+            if (isTransitioningPosition)
+            {
+                Vector3 targetPos = forceCapturedCameraPosition
+                    ? forcedCameraPosition
+                    : cam.transform.position;
+
+                cam.transform.position = Vector3.Lerp(
+                    transitionStartPosition,
+                    targetPos,
+                    t
+                );
+            }
+
+            if (isTransitioningRotation)
+            {
+                Quaternion targetRot = forceCapturedCameraDirection
+                    ? forcedCameraRotation
+                    : (hasTransitionTargetRotation ? transitionTargetRotation : cam.transform.rotation);
+
+                cam.transform.rotation = Quaternion.Slerp(
+                    transitionStartRotation,
+                    targetRot,
+                    t
+                );
+            }
+
+            if (rawT >= 1f)
+            {
+                isTransitioningPosition = false;
+                isTransitioningRotation = false;
+            }
+        }
+
+
+
+
+        private static void SyncPerspectiveXLookFromRotation(Quaternion worldRot)
+        {
+            try
+            {
+                BepInEx.PluginInfo pluginInfo;
+                if (
+                    !BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(
+                        "bucky.kk.perspectivex",
+                        out pluginInfo
+                    ) ||
+                    pluginInfo == null ||
+                    pluginInfo.Instance == null
+                )
+                {
+                    return;
+                }
+
+                object plugin = pluginInfo.Instance;
+                System.Type pluginType = plugin.GetType();
+                System.Reflection.BindingFlags flags =
+                    System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Instance;
+
+                System.Reflection.FieldInfo yawField = pluginType.GetField("yaw", flags);
+                System.Reflection.FieldInfo pitchField = pluginType.GetField("pitch", flags);
+                System.Reflection.FieldInfo rollField = pluginType.GetField("manualRoll", flags);
+                if (yawField == null || pitchField == null || rollField == null)
+                    return;
+
+                Vector3 euler = worldRot.eulerAngles;
+                float newYaw = euler.y > 180f ? euler.y - 360f : euler.y;
+                float newPitch = euler.x > 180f ? euler.x - 360f : euler.x;
+                float newRoll = euler.z > 180f ? euler.z - 360f : euler.z;
+
+                yawField.SetValue(plugin, newYaw);
+                pitchField.SetValue(plugin, Mathf.Clamp(newPitch, -89f, 89f));
+                rollField.SetValue(plugin, newRoll);
+            }
+            catch
+            {
+            }
+        }
+
         private static void ApplyPerspectiveXViewDirection(
             object plugin,
             System.Type pluginType,
@@ -908,13 +1113,19 @@ namespace TimelinePOVSwitchX
                 rollField.SetValue(plugin, roll);
             }
 
-            if (lockDirection && hasFinalRotation)
+            if (hasFinalRotation)
             {
                 forcedCameraRotation =
                     finalRotation;
 
-                forceCapturedCameraDirection =
+                transitionTargetRotation =
+                    finalRotation;
+
+                hasTransitionTargetRotation =
                     true;
+
+                forceCapturedCameraDirection =
+                    lockDirection;
             }
 
             if (lockPosition && hasFinalPosition)
@@ -933,14 +1144,6 @@ namespace TimelinePOVSwitchX
             Camera renderingCamera
         )
         {
-            if (
-                !forceCapturedCameraDirection &&
-                !forceCapturedCameraPosition
-            )
-            {
-                return;
-            }
-
             if (renderingCamera == null)
                 return;
 
@@ -958,6 +1161,8 @@ namespace TimelinePOVSwitchX
                 renderingCamera.transform.rotation =
                     forcedCameraRotation;
             }
+
+            StepCameraTransition(renderingCamera);
         }
 
 
@@ -1285,6 +1490,8 @@ namespace TimelinePOVSwitchX
             // BEFORE PerspectiveX restores the normal Studio camera.
             forceCapturedCameraDirection = false;
             forceCapturedCameraPosition = false;
+            isTransitioningPosition = false;
+            isTransitioningRotation = false;
             ClearHeadFollowCamera();
         }
 
@@ -1342,6 +1549,11 @@ namespace TimelinePOVSwitchX
             );
 
             ApplyHeadFollowCameraForRender(
+                renderingCam
+            );
+
+            // Runs last so it records / replaces the final POV camera pose.
+            RenderMovement(
                 renderingCam
             );
         }
@@ -1495,6 +1707,7 @@ namespace TimelinePOVSwitchX
 
 
 
+
         private static void WriteCustomParts(
             Timeline.Keyframe keyframe,
             float fov,
@@ -1614,6 +1827,16 @@ namespace TimelinePOVSwitchX
         {
             try
             {
+                bool hadPositionLock = forceCapturedCameraPosition;
+                bool hadDirectionLock = forceCapturedCameraDirection;
+                Camera preSwitchCam = Camera.main;
+                Vector3 preSwitchPos = hadPositionLock
+                    ? forcedCameraPosition
+                    : (preSwitchCam != null ? preSwitchCam.transform.position : Vector3.zero);
+                Quaternion preSwitchRot = hadDirectionLock
+                    ? forcedCameraRotation
+                    : (preSwitchCam != null ? preSwitchCam.transform.rotation : Quaternion.identity);
+
                 // The previous keyframe's mirror lives only until the next
                 // POV keyframe is reached.
                 DeleteActivePovMirror();
@@ -1627,6 +1850,8 @@ namespace TimelinePOVSwitchX
                 {
                     forceCapturedCameraDirection = false;
                     forceCapturedCameraPosition = false;
+                    isTransitioningPosition = false;
+                    isTransitioningRotation = false;
                     BepInEx.PluginInfo disablePluginInfo;
 
                     if (
@@ -1904,6 +2129,31 @@ namespace TimelinePOVSwitchX
                     plugin,
                     pluginType,
                     storedParts
+                );
+
+                bool hasNewCapturedDir;
+                float ignoredYaw, ignoredPitch, ignoredRoll;
+                Quaternion ignoredRot;
+                Vector3 ignoredPos;
+                bool ignoredHasPos, ignoredLockDir, ignoredLockPos;
+                bool keyframeHasCapturedDir = TryReadViewDirection(
+                    storedParts,
+                    out ignoredYaw,
+                    out ignoredPitch,
+                    out ignoredRoll,
+                    out ignoredRot,
+                    out ignoredPos,
+                    out hasNewCapturedDir,
+                    out ignoredHasPos,
+                    out ignoredLockDir,
+                    out ignoredLockPos
+                ) && hasNewCapturedDir;
+
+                BeginCameraTransitionFromCurrent(
+                    hadPositionLock || forceCapturedCameraPosition,
+                    hadDirectionLock || forceCapturedCameraDirection || keyframeHasCapturedDir,
+                    preSwitchPos,
+                    preSwitchRot
                 );
 
                 SetHeadFollowCamera(

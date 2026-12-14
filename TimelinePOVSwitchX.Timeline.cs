@@ -62,7 +62,7 @@ namespace TimelinePOVSwitchX
             timelinePlaying = true;
             timelinePaused = false;
 
-            if (resumedFromPause)
+            if (resumedFromPause || HasMovementAt(currentPlaybackTime))
             {
                 ReapplyPovStateAtTime(
                     currentPlaybackTime
@@ -83,6 +83,7 @@ namespace TimelinePOVSwitchX
         [HarmonyPostfix]
         private static void TimelinePausePostfix()
         {
+            ResetMovement();
             timelinePlaying = false;
             timelinePaused = true;
 
@@ -105,6 +106,7 @@ namespace TimelinePOVSwitchX
         [HarmonyPostfix]
         private static void TimelineStopPostfix()
         {
+            ResetMovement();
             timelinePlaying = false;
             timelinePaused = false;
 
@@ -131,6 +133,8 @@ namespace TimelinePOVSwitchX
         [HarmonyPrefix]
         private static void StudioSceneLoadPrefix(string _path)
         {
+            ResetMovement();
+            recordStatus = "";
             // Loading another scene without pressing Timeline Stop abandons
             // the old Timeline POV session, so remove the temporary mirror
             // and give the user's settings back before the new scene is loaded.
@@ -402,6 +406,11 @@ namespace TimelinePOVSwitchX
                 previousPlaybackTime >= duration - LOOP_EPSILON &&
                 currentPlaybackTime <= LOOP_EPSILON;
 
+
+            if (isLoopWrap && HasMovementAt(currentPlaybackTime))
+                ReapplyPovStateAtTime(currentPlaybackTime);
+
+            AdvanceMovement(currentPlaybackTime, isLoopWrap, duration);
 
             // When Timeline moves backwards, the keyframe we crossed is
             // NOT necessarily the state that should remain active. Rebuild
